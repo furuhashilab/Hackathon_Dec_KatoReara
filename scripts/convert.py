@@ -256,7 +256,18 @@ def main():
     }
     if "A33_006" in d.columns:
         y = d[d["A33_006"].fillna("").str.contains("横瀬町")]
+        areas = y.groupby("A33_004").agg(
+            phenomenon=("phenomenon", "first"),
+            has_red=("zone", lambda z: bool((z == "土砂災害特別警戒区域").any())),
+        )
+        stats["yokoze_town_areas"] = {
+            "note": "区域番号（A33_004）ごとに数えた数。警戒区域と特別警戒区域が同じ区域番号で別々のポリゴンになっているため",
+            "total": int(len(areas)),
+            "by_phenomenon": areas["phenomenon"].value_counts().to_dict(),
+            "with_red_zone": int(areas["has_red"].sum()),
+        }
         stats["yokoze_town_only"] = {
+            "note": "ポリゴンの件数",
             "total": int(len(y)),
             "by_phenomenon": y["phenomenon"].value_counts().to_dict(),
             "by_zone": y["zone"].value_counts().to_dict(),

@@ -45,7 +45,18 @@
     },
     "dosha_designated": 22
   },
+  "yokoze_town_areas": {
+    "note": "区域番号（A33_004）ごとに数えた数。警戒区域と特別警戒区域が同じ区域番号で別々のポリゴンになっているため",
+    "total": 113,
+    "by_phenomenon": {
+      "急傾斜地の崩壊": 59,
+      "土石流": 39,
+      "地すべり": 15
+    },
+    "with_red_zone": 94
+  },
   "yokoze_town_only": {
+    "note": "ポリゴンの件数",
     "total": 207,
     "by_phenomenon": {
       "急傾斜地の崩壊": 116,

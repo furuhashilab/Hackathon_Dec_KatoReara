@@ -193,20 +193,26 @@ map.once("style.load", async () => {
 });
 
 function buildLegend(fc) {
+  // 同じ区域番号（A33_004）の警戒区域と特別警戒区域は 1 か所として数える
+  const areas = {};
+  fc.features.forEach((f, i) => {
+    const p = f.properties, id = p.A33_004 || "_" + i;
+    const a = areas[id] || (areas[id] = { k: p.phenomenon, red: false });
+    if (p.zone === RED) a.red = true;
+  });
   const count = {}, red = {};
-  fc.features.forEach(f => {
-    const k = f.properties.phenomenon;
-    count[k] = (count[k] || 0) + 1;
-    if (f.properties.zone === RED) red[k] = (red[k] || 0) + 1;
+  Object.values(areas).forEach(a => {
+    count[a.k] = (count[a.k] || 0) + 1;
+    if (a.red) red[a.k] = (red[a.k] || 0) + 1;
   });
   const keys = [...ORDER.filter(k => count[k]), ...Object.keys(count).filter(k => !ORDER.includes(k))];
   const el = document.getElementById("legend");
-  el.innerHTML = `<div class="note">表示範囲の区域の数（うち特別警戒区域）</div>` + keys.map(k => `
+  el.innerHTML = `<div class="note">表示範囲の区域の数（うち特別警戒区域が指定されている区域）</div>` + keys.map(k => `
     <div class="row" data-k="${k}">
       <span class="sw" style="background:${COLORS[k] || "#888"}"></span>${k}
       <span class="n">${count[k]}（${red[k] || 0}）</span>
     </div>`).join("") +
-    `<div class="note">合計 ${fc.features.length} 区域。濃い色・太い縁が特別警戒区域です。項目をタップで表示切替。</div>`;
+    `<div class="note">合計 ${Object.keys(areas).length} か所（区域番号で数えた数）。濃い色・太い縁が特別警戒区域です。項目をタップで表示切替。</div>`;
   el.querySelectorAll(".row").forEach(row => row.addEventListener("click", () => {
     const k = row.dataset.k;
     hidden.has(k) ? hidden.delete(k) : hidden.add(k);
