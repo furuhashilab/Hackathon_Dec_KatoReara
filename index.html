@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>横瀬川流域 土砂災害と避難場所マップ | YOKOZE Atlas 2026</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<style>
+  html, body { margin: 0; height: 100%; font-family: "Hiragino Sans", "Noto Sans JP", sans-serif; }
+  #map { position: absolute; inset: 0; }
+  .panel {
+    position: absolute; top: 10px; left: 10px; z-index: 2;
+    background: rgba(255,255,255,0.95); border-radius: 8px; padding: 12px 14px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.2); max-width: 280px; font-size: 13px; line-height: 1.5;
+    max-height: calc(100% - 60px); overflow: auto;
+  }
+  .panel h1 { font-size: 16px; margin: 0 0 4px; }
+  .panel .sub { color: #555; margin: 0 0 8px; }
+  .row { display: flex; align-items: center; gap: 8px; margin: 4px 0; cursor: pointer; user-select: none; }
+  .sw { width: 16px; height: 16px; border-radius: 3px; flex: none; }
+  .row .n { margin-left: auto; color: #333; font-variant-numeric: tabular-nums; }
+  .row.off { opacity: 0.35; }
+  .hr { border-top: 1px solid #ddd; margin: 8px 0; }
+  .note { color: #666; font-size: 11px; }
+  details summary { cursor: pointer; color: #333; }
+  .maplibregl-popup-content { font-size: 12px; line-height: 1.5; }
+  .maplibregl-popup-content b { font-size: 13px; }
+  @media (max-width: 600px) { .panel { max-width: 210px; font-size: 12px; padding: 10px; } }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="panel">
+  <h1>横瀬川流域 土砂災害と避難場所マップ</h1>
+  <p class="sub">横瀬川に流れ込む沢や斜面の土砂災害警戒区域と、避難場所は安全な場所にあるか</p>
+  <div id="legend"></div>
+  <div class="hr"></div>
+  <label class="row"><input type="checkbox" id="onlyRed"> 特別警戒区域（レッドゾーン）だけ表示</label>
+  <div id="shelterLegend"></div>
+  <label class="row" id="riverRow" style="display:none"><input type="checkbox" id="river" checked> <span class="sw" style="background:#1e6fd9;height:3px"></span> 河川</label>
+  <div class="hr"></div>
+  <details>
+    <summary>このデータについて</summary>
+    <p class="note">
+      出典：国土交通省「国土数値情報（土砂災害警戒区域データ・行政区域データ）」（埼玉県）を加工して作成。<br>
+      このデータは概ねの位置を示すもので、法的な根拠には使えません。正式な区域は埼玉県・横瀬町の公表情報で確認してください。<br>
+      避難場所：国土地理院「指定緊急避難場所データ」（横瀬町）を加工して作成。市町村長が指定し各市町村が登録した情報で、最新でない場合や載っていない場所がある場合があります。最新の状況は必ず横瀬町に確認してください。データは随時更新されます。指定緊急避難場所は災害の種類ごとに指定されていて、避難生活を送る「指定避難所」とは別のものです。<br>背景地図：国土地理院 地理院タイル（淡色地図・陰影起伏図）。<br>
+      作成：古橋研究室 YOKOZE Atlas 2026 / ライセンス CC BY 4.0
+    </p>
+  </details>
+</div>
+
+<script>
+const COLORS = {
+  "土石流": "#d7301f",
+  "急傾斜地の崩壊": "#f28e2b",
+  "地すべり": "#8c510a"
+};
+const ORDER = ["土石流", "急傾斜地の崩壊", "地すべり"];
+const RED = "土砂災害特別警戒区域";
+const hidden = new Set();
+const SHELTER_COLORS = { "区域外": "#2e7d32", "土砂災害警戒区域": "#f9a825", "土砂災害特別警戒区域": "#6a1b9a" };
+const SHELTER_COLOR = ["match", ["get", "risk"],
+  ...Object.entries(SHELTER_COLORS).flat(), "#2e7d32"];
+
+const map = new maplibregl.Map({
+  container: "map",
+  center: [139.115, 35.975],
+  zoom: 12,
+  hash: true,
+  style: {
+    version: 8,
+    sources: {
+      pale: {
+        type: "raster",
+        tiles: ["https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png"],
+        tileSize: 256, maxzoom: 18,
+        attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank">地理院タイル</a>'
+      },
+      hill: {
+        type: "raster",
+        tiles: ["https://cyberjapandata.gsi.go.jp/xyz/hillshademap/{z}/{x}/{y}.png"],
+        tileSize: 256, minzoom: 2, maxzoom: 16
+      }
+    },
+    layers: [
+      { id: "pale", type: "raster", source: "pale" },
+      { id: "hill", type: "raster", source: "hill", paint: { "raster-opacity": 0.35 } }
+    ]
+  }
+});
+map.addControl(new maplibregl.NavigationControl(), "top-right");
+map.addControl(new maplibregl.ScaleControl(), "bottom-left");
+
+const colorExpr = ["match", ["get", "phenomenon"],
+  ...ORDER.flatMap(k => [k, COLORS[k]]), "#888"];
+
+function filterExpr() {
+  const f = ["all", ["!", ["in", ["get", "phenomenon"], ["literal", [...hidden]]]]];
+  if (document.getElementById("onlyRed").checked) f.push(["==", ["get", "zone"], RED]);
+  return f;
+}
+function applyFilter() {
+  ["dosha-fill", "dosha-line"].forEach(id => map.getLayer(id) && map.setFilter(id, filterExpr()));
+}
+
+async function loadJSON(url) {
+  try { const r = await fetch(url); return r.ok ? await r.json() : null; } catch { return null; }
+}
+
+map.once("style.load", async () => {
+  const [dosha, river, boundary, shelter] = await Promise.all([
+    loadJSON("data/dosha_yokoze.geojson"),
+    loadJSON("data/river_yokoze.geojson"),
+    loadJSON("data/boundary_yokoze.geojson"),
+    loadJSON("data/shelter_yokoze.geojson")
+  ]);
+
+  if (boundary) {
+    map.addSource("boundary", { type: "geojson", data: boundary });
+    map.addLayer({ id: "boundary", type: "line", source: "boundary",
+      paint: { "line-color": "#333", "line-width": 2, "line-dasharray": [3, 2] } });
+  }
+
+  if (dosha) {
+    map.addSource("dosha", { type: "geojson", data: dosha,
+      attribution: "国土数値情報（土砂災害警戒区域データ）を加工" });
+    map.addLayer({ id: "dosha-fill", type: "fill", source: "dosha",
+      paint: {
+        "fill-color": colorExpr,
+        "fill-opacity": ["case", ["==", ["get", "zone"], RED], 0.75, 0.35]
+      } });
+    map.addLayer({ id: "dosha-line", type: "line", source: "dosha",
+      paint: {
+        "line-color": ["case", ["==", ["get", "zone"], RED], "#7f0000", colorExpr],
+        "line-width": ["case", ["==", ["get", "zone"], RED], 1.2, 0.6]
+      } });
+    buildLegend(dosha);
+
+    map.on("click", "dosha-fill", e => {
+      const p = e.features[0].properties;
+      const extra = [
+        p.A33_005 && `区域名：${p.A33_005}`,
+        p.A33_006 && `所在地：${p.A33_006}`
+      ].filter(Boolean).join("<br>");
+      new maplibregl.Popup().setLngLat(e.lngLat)
+        .setHTML(`<b>${p.phenomenon}</b><br>${p.zone}${extra ? "<br>" + extra : ""}`)
+        .addTo(map);
+    });
+    map.on("mouseenter", "dosha-fill", () => map.getCanvas().style.cursor = "pointer");
+    map.on("mouseleave", "dosha-fill", () => map.getCanvas().style.cursor = "");
+  } else {
+    document.getElementById("legend").innerHTML =
+      '<p class="note">data/dosha_yokoze.geojson がまだありません。raw/ にデータを置いて変換してください。</p>';
+  }
+
+  if (river) {
+    document.getElementById("riverRow").style.display = "";
+    map.addSource("river", { type: "geojson", data: river });
+    map.addLayer({ id: "river", type: "line", source: "river",
+      paint: { "line-color": "#1e6fd9", "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1, 15, 3] } },
+      map.getLayer("dosha-fill") ? "dosha-fill" : undefined);
+  }
+
+  if (shelter) {
+    map.addSource("shelter", { type: "geojson", data: shelter,
+      attribution: "国土地理院 指定緊急避難場所データを加工" });
+    map.addLayer({ id: "shelter", type: "circle", source: "shelter",
+      paint: {
+        "circle-color": SHELTER_COLOR,
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, 4, 16, 9],
+        "circle-stroke-color": "#fff", "circle-stroke-width": 1.5
+      } });
+    map.on("click", "shelter", e => {
+      const p = e.features[0].properties;
+      const ok = String(p.dosha_ok) === "true";
+      new maplibregl.Popup().setLngLat(e.lngLat).setHTML(
+        `<b>${p.name || "避難場所"}</b><br>${p.address || ""}<br>` +
+        `場所：${p.risk === "区域外" ? "警戒区域の外" : p.risk + "の中"}<br>` +
+        `土砂災害（崖崩れ・土石流・地滑り）の避難先：${ok ? "指定あり" : "指定なし"}`).addTo(map);
+    });
+    map.on("mouseenter", "shelter", () => map.getCanvas().style.cursor = "pointer");
+    map.on("mouseleave", "shelter", () => map.getCanvas().style.cursor = "");
+    const c = {};
+    shelter.features.forEach(f => c[f.properties.risk] = (c[f.properties.risk] || 0) + 1);
+    document.getElementById("shelterLegend").innerHTML =
+      `<div class="hr"></div><div class="note">指定緊急避難場所（${shelter.features.length}か所）</div>` +
+      [["区域外", "警戒区域の外"], ["土砂災害警戒区域", "警戒区域の中"], ["土砂災害特別警戒区域", "特別警戒区域の中"]]
+        .map(([k, label]) => `<div class="row"><span class="sw" style="background:${SHELTER_COLORS[k]};border-radius:50%"></span>${label}<span class="n">${c[k] || 0}</span></div>`).join("") +
+      `<div class="note">避難場所は災害の種類ごとに指定されています。点をタップすると、土砂災害の避難先に指定されているかがわかります。</div>`;
+  }
+});
+
+function buildLegend(fc) {
+  const count = {}, red = {};
+  fc.features.forEach(f => {
+    const k = f.properties.phenomenon;
+    count[k] = (count[k] || 0) + 1;
+    if (f.properties.zone === RED) red[k] = (red[k] || 0) + 1;
+  });
+  const keys = [...ORDER.filter(k => count[k]), ...Object.keys(count).filter(k => !ORDER.includes(k))];
+  const el = document.getElementById("legend");
+  el.innerHTML = `<div class="note">表示範囲の区域の数（うち特別警戒区域）</div>` + keys.map(k => `
+    <div class="row" data-k="${k}">
+      <span class="sw" style="background:${COLORS[k] || "#888"}"></span>${k}
+      <span class="n">${count[k]}（${red[k] || 0}）</span>
+    </div>`).join("") +
+    `<div class="note">合計 ${fc.features.length} 区域。濃い色・太い縁が特別警戒区域です。項目をタップで表示切替。</div>`;
+  el.querySelectorAll(".row").forEach(row => row.addEventListener("click", () => {
+    const k = row.dataset.k;
+    hidden.has(k) ? hidden.delete(k) : hidden.add(k);
+    row.classList.toggle("off");
+    applyFilter();
+  }));
+}
+
+document.getElementById("onlyRed").addEventListener("change", applyFilter);
+document.getElementById("river").addEventListener("change", e => {
+  if (map.getLayer("river")) map.setLayoutProperty("river", "visibility", e.target.checked ? "visible" : "none");
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,31 @@
+# raw/ にデータを入れて push（または GitHub の画面でアップロード）すると、
+# 自動で横瀬周辺を切り出して data/ に GeoJSON・FlatGeobuf を作り、コミットします。
+name: convert data
+
+on:
+  push:
+    paths:
+      - "raw/**"
+      - "scripts/convert.py"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install geopandas pyogrio shapely pandas
+      - run: python scripts/convert.py
+      - name: commit converted data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data
+          git diff --cached --quiet || git commit -m "data: 横瀬周辺を切り出して変換"
+          git push
